@@ -1,6 +1,6 @@
 # auth-core
 
-Git ホスティングサービスとの連携に必要な土台を提供する Rust クレート群。
+OAuth によるアカウント連携と、Git ホスティングサービスとの連携に必要な土台を提供する Rust クレート群。
 
 リポジトリ名は `auth-core` だが、スコープは認証だけではない。GitLab や Gitea には
 GitHub App に相当する機構がなく、その役割を OAuth トークンが担うため、認証層と
@@ -17,6 +17,7 @@ API クライアント層は実際には地続きになる。そのため両者�
 | `auth-core` | OAuth 2.0 / OIDC のコア。PKCE・state 管理・トークン暗号化・SSRF ガード・`OAuthProvider` trait |
 | `auth-core-github` | GitHub の OAuth ログインプロバイダ |
 | `auth-core-gitlab` | GitLab（SaaS / セルフホスト）の OAuth ログインプロバイダ |
+| `auth-core-discord` | Discord の OAuth プロバイダ（`identify` のみ。メールアドレスは取得しない） |
 | `forge-core` | ホスト中立の連携抽象。`TokenProvider` trait と `Repository` 型 |
 | `forge-github` | GitHub App の API クライアント（App JWT / Installation Access Token / リポジトリ一覧） |
 
