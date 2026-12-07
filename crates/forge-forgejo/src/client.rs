@@ -125,6 +125,25 @@ async fn send(req: RequestBuilder) -> Result<(HeaderMap, Vec<u8>), ForgejoError>
     Ok((headers, body.to_vec()))
 }
 
+/// [`send`] と同じだが、本文は最大 `limit` バイトまでしか受け取らない。
+async fn send_limited(req: RequestBuilder, limit: usize) -> Result<Vec<u8>, ForgejoError> {
+    let mut resp = req.send().await.map_err(ForgejoError::Transport)?;
+    if !resp.status().is_success() {
+        return Err(status_error(resp).await);
+    }
+    if resp.content_length().is_some_and(|n| n > limit as u64) {
+        return Err(ForgejoError::TooLarge { limit });
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(ForgejoError::Transport)? {
+        if body.len() + chunk.len() > limit {
+            return Err(ForgejoError::TooLarge { limit });
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
 fn decode<T: DeserializeOwned>(body: &[u8]) -> Result<T, ForgejoError> {
     serde_json::from_slice(body).map_err(ForgejoError::Decode)
 }
@@ -410,6 +429,22 @@ impl ForgejoClient {
     ) -> Result<FileContents, ForgejoError> {
         let url = format!("{}/contents/{}", repo_path(repo), segs(path));
         self.get(&url, &[("ref", git_ref)]).await
+    }
+
+    /// [`Self::file_contents`] と同じ要求で、応答の本文を最大 `max_bytes` バイトまで受け取る。
+    ///
+    /// `Content-Length` が `max_bytes` を超えていれば本文を読まずに、無ければ読んだ累計が
+    /// 超えた時点で、[`ForgejoError::TooLarge`] を返す。
+    pub async fn file_contents_limited(
+        &self,
+        repo: &Repository,
+        path: &str,
+        git_ref: &str,
+        max_bytes: usize,
+    ) -> Result<FileContents, ForgejoError> {
+        let url = format!("{}/contents/{}", repo_path(repo), segs(path));
+        let req = self.request(Method::GET, &url)?.query(&[("ref", git_ref)]);
+        decode(&send_limited(req, max_bytes).await?)
     }
 }
 
@@ -1130,6 +1165,92 @@ mod tests {
         let err = client(base).current_user().await.unwrap_err();
         assert!(matches!(err, ForgejoError::Transport(_)), "{err:?}");
         assert_eq!(err.status(), None);
+    }
+
+    fn small_file() -> Value {
+        json!({"type": "file", "encoding": "base64", "content": "aGk=", "size": 2})
+    }
+
+    #[tokio::test]
+    async fn file_contents_limited_reads_body_within_limit() {
+        let server = MockServer::start().await;
+        let body = serde_json::to_vec(&small_file()).unwrap();
+        mock("GET", "/api/v1/repos/o/r/contents/a.md")
+            .and(query_param("ref", "main"))
+            .respond_with(ok(small_file()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        // 上限ちょうどは通る。
+        let f = client(server.uri())
+            .file_contents_limited(&repo(), "a.md", "main", body.len())
+            .await
+            .unwrap();
+        assert_eq!(f.content.as_deref(), Some("aGk="));
+        assert_eq!(f.size, 2);
+    }
+
+    #[tokio::test]
+    async fn file_contents_limited_rejects_large_content_length() {
+        let server = MockServer::start().await;
+        let body = serde_json::to_vec(&small_file()).unwrap();
+        mock("GET", "/api/v1/repos/o/r/contents/a.md")
+            .respond_with(ok(small_file()))
+            .mount(&server)
+            .await;
+        let err = client(server.uri())
+            .file_contents_limited(&repo(), "a.md", "main", body.len() - 1)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, ForgejoError::TooLarge { limit } if limit == body.len() - 1),
+            "{err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn file_contents_limited_does_not_read_body_over_content_length() {
+        // 本文は宣言より短く切れている。読みに行けば Transport になる。
+        let base = raw_server(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100000\r\n\r\n{\"type\"",
+        )
+        .await;
+        let err = client(base)
+            .file_contents_limited(&repo(), "a.md", "main", 1000)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, ForgejoError::TooLarge { limit: 1000 }),
+            "{err:?}"
+        );
+    }
+
+    /// `Content-Length` の無い応答。本文は 15 + 9 = 24 バイトの 2 チャンク。
+    const CHUNKED_FILE: &str = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\nf\r\n{\"type\":\"file\",\r\n9\r\n\"size\":0}\r\n0\r\n\r\n";
+
+    #[tokio::test]
+    async fn file_contents_limited_rejects_large_chunked_body() {
+        // 1 チャンク目（15）は上限内で、累計（24）が超える。
+        let base = raw_server(CHUNKED_FILE).await;
+        let err = client(base)
+            .file_contents_limited(&repo(), "a.md", "main", 20)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, ForgejoError::TooLarge { limit: 20 }),
+            "{err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn file_contents_limited_reads_chunked_body_within_limit() {
+        // 上限ちょうどは通る。
+        let base = raw_server(CHUNKED_FILE).await;
+        let f = client(base)
+            .file_contents_limited(&repo(), "a.md", "main", 24)
+            .await
+            .unwrap();
+        assert_eq!((f.kind.as_str(), f.size), ("file", 0));
     }
 
     #[tokio::test]

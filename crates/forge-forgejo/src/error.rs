@@ -21,6 +21,12 @@ pub enum ForgejoError {
     /// 渡されたパスの区切りに `.` か `..` がある。URL の正規化で別の API に届くので送らない。
     #[error("forgejo request path has a dot segment")]
     InvalidPath,
+    /// 成功の応答の本文が、上限つきの取得（[`ForgejoClient::file_contents_limited`]）に
+    /// 渡した `limit` バイトを超えた。超えた時点で読むのをやめる。
+    ///
+    /// [`ForgejoClient::file_contents_limited`]: crate::ForgejoClient::file_contents_limited
+    #[error("forgejo response exceeded {limit} bytes")]
+    TooLarge { limit: usize },
 }
 
 impl ForgejoError {
@@ -49,6 +55,7 @@ impl std::fmt::Debug for ForgejoError {
                 .field("column", &e.column())
                 .finish(),
             Self::InvalidPath => f.write_str("InvalidPath"),
+            Self::TooLarge { limit } => f.debug_struct("TooLarge").field("limit", limit).finish(),
         }
     }
 }
