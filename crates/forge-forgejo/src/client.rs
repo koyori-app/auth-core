@@ -145,7 +145,12 @@ impl ForgejoClient {
     }
 
     /// `path` は `/api/v1` からの相対で、percent-encode 済みであること。
-    fn request(&self, method: Method, path: &str) -> RequestBuilder {
+    fn request(&self, method: Method, path: &str) -> Result<RequestBuilder, ForgejoError> {
+        // `.` / `..` は URL の正規化で畳まれ、渡したリポジトリやパスの外へ届く。
+        // 入力の `%` は `%25` に符号化されるので、`%2e` の形では来ない。
+        if path.split('/').any(|s| s == "." || s == "..") {
+            return Err(ForgejoError::InvalidPath);
+        }
         // Url::join はベースのパス（/git など）を落とすので、文字列でつなぐ。
         let mut req = self
             .http
@@ -155,7 +160,7 @@ impl ForgejoClient {
         if let Some(ua) = &self.user_agent {
             req = req.header(USER_AGENT, ua);
         }
-        req
+        Ok(req)
     }
 
     async fn get<T: DeserializeOwned>(
@@ -163,7 +168,7 @@ impl ForgejoClient {
         path: &str,
         query: &[(&str, &str)],
     ) -> Result<T, ForgejoError> {
-        let (_, body) = send(self.request(Method::GET, path).query(query)).await?;
+        let (_, body) = send(self.request(Method::GET, path)?.query(query)).await?;
         decode(&body)
     }
 
@@ -175,7 +180,7 @@ impl ForgejoClient {
         query: &[(&str, &str)],
     ) -> Result<Page<T>, ForgejoError> {
         let req = self
-            .request(Method::GET, path)
+            .request(Method::GET, path)?
             .query(&[("page", page), ("limit", limit)])
             .query(query);
         let (headers, body) = send(req).await?;
@@ -190,7 +195,7 @@ impl ForgejoClient {
         path: &str,
         body: &impl Serialize,
     ) -> Result<T, ForgejoError> {
-        let (_, body) = send(self.request(method, path).json(body)).await?;
+        let (_, body) = send(self.request(method, path)?.json(body)).await?;
         decode(&body)
     }
 
@@ -247,7 +252,7 @@ impl ForgejoClient {
     /// `DELETE /repos/{owner}/{repo}/hooks/{id}`。`404` も [`ForgejoError::Status`] で返す。
     pub async fn delete_hook(&self, repo: &Repository, id: i64) -> Result<(), ForgejoError> {
         let path = format!("{}/hooks/{id}", repo_path(repo));
-        send(self.request(Method::DELETE, &path)).await?;
+        send(self.request(Method::DELETE, &path)?).await?;
         Ok(())
     }
 
@@ -616,6 +621,46 @@ mod tests {
         assert_eq!(f.encoding.as_deref(), Some("base64"));
         assert_eq!(f.content.as_deref(), Some("aGk="));
         assert_eq!(f.size, 2);
+    }
+
+    #[tokio::test]
+    async fn dot_segments_are_rejected_before_sending() {
+        let server = MockServer::start().await;
+        mock("GET", "/api/v1/repos/o/r/contents/a/.b/c..d")
+            .respond_with(ok(json!({"type": "file", "size": 0})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let c = client(server.uri());
+        for p in ["../../../other/private/contents/x", "a/./b", ".."] {
+            let err = c.file_contents(&repo(), p, "main").await.unwrap_err();
+            assert!(matches!(err, ForgejoError::InvalidPath), "{p}: {err:?}");
+        }
+        let err = c
+            .repository(&Repository::new("..", "user"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ForgejoError::InvalidPath), "{err:?}");
+        let err = c.compare(&repo(), "main", "x/../../y").await.unwrap_err();
+        assert!(matches!(err, ForgejoError::InvalidPath), "{err:?}");
+        // 対照: 区切りの一部の `.` は通る。
+        c.file_contents(&repo(), "a/.b/c..d", "main").await.unwrap();
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn decode_error_does_not_show_response_values() {
+        let server = MockServer::start().await;
+        mock("GET", "/api/v1/user")
+            .respond_with(ok(json!({"id": "secret-in-body", "login": "u"})))
+            .mount(&server)
+            .await;
+        let err = client(server.uri()).current_user().await.unwrap_err();
+        assert!(matches!(err, ForgejoError::Decode(_)), "{err:?}");
+        for shown in [err.to_string(), format!("{err:?}")] {
+            assert!(!shown.contains("secret-in-body"), "{shown}");
+        }
+        assert!(std::error::Error::source(&err).is_none());
     }
 
     #[tokio::test]

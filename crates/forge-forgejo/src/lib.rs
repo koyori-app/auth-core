@@ -8,6 +8,8 @@
 //!
 //! [`ForgejoClient::new`] は渡された URL を検証しない。使う側は、検証済みの URL
 //! （運用者が許可したインスタンス）だけを渡すこと（SSRF 対策は使う側の責任）。
+//! 追った先は検証しないので、`reqwest::Client` はリダイレクトを追わない設定
+//! （`redirect::Policy::none()`）で渡すこと。
 
 mod client;
 mod error;

@@ -215,7 +215,8 @@ pub struct NewPullReview {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct FileContents {
-    /// `file` / `dir` / `symlink` / `submodule`
+    /// `file` / `symlink` / `submodule`。ディレクトリのパスは配列が返るので
+    /// [`crate::ForgejoError::Decode`] になる。
     #[serde(rename = "type")]
     pub kind: String,
     /// `base64`。ファイル以外では `null`。

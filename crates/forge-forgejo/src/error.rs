@@ -13,8 +13,14 @@ pub enum ForgejoError {
     #[error("forgejo request failed: {0}")]
     Transport(#[source] reqwest::Error),
     /// 成功の応答の本文が、最後まで受け取ったうえで型に合わない。
-    #[error("forgejo response could not be decoded: {0}")]
-    Decode(#[source] serde_json::Error),
+    ///
+    /// serde_json のエラーは応答の値を含みうるので、表示・`Debug`・`source()` には出さず
+    /// 位置だけを出す。中身が要るときは使う側が取り出す。
+    #[error("forgejo response could not be decoded at line {}, column {}", .0.line(), .0.column())]
+    Decode(serde_json::Error),
+    /// 渡されたパスの区切りに `.` か `..` がある。URL の正規化で別の API に届くので送らない。
+    #[error("forgejo request path has a dot segment")]
+    InvalidPath,
 }
 
 impl ForgejoError {
@@ -37,7 +43,12 @@ impl std::fmt::Debug for ForgejoError {
                 .field("body_len", &body.len())
                 .finish(),
             Self::Transport(e) => f.debug_tuple("Transport").field(e).finish(),
-            Self::Decode(e) => f.debug_tuple("Decode").field(e).finish(),
+            Self::Decode(e) => f
+                .debug_struct("Decode")
+                .field("line", &e.line())
+                .field("column", &e.column())
+                .finish(),
+            Self::InvalidPath => f.write_str("InvalidPath"),
         }
     }
 }

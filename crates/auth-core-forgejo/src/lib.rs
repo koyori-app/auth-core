@@ -20,6 +20,8 @@ impl ForgejoProvider {
     ///
     /// URL は利用者の入力が来うるので、プライベート IP やクラウドメタデータへ向いていないことを
     /// [`normalize_instance_url`] で確認する（SSRF 対策）。
+    /// リダイレクトの先は検証しないので、要求に使う `reqwest::Client` はリダイレクトを追わない
+    /// 設定（`redirect::Policy::none()`）にすること。
     ///
     /// ホスト名の URL は同期の名前解決をし、Tokio の中では `block_in_place` を使う。
     /// そのため、ホスト名を渡すなら Tokio の外かマルチスレッドのランタイムで呼ぶこと
