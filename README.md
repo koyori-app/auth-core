@@ -20,6 +20,8 @@ API クライアント層は実際には地続きになる。そのため両者�
 | `auth-core-discord` | Discord の OAuth プロバイダ（`identify` のみ。メールアドレスは取得しない） |
 | `forge-core` | ホスト中立の連携抽象。`TokenProvider` trait と `Repository` 型 |
 | `forge-github` | GitHub App の API クライアント（App JWT / Installation Access Token / リポジトリ一覧） |
+| `auth-core-forgejo` | Forgejo（セルフホスト）の OAuth ログインプロバイダ |
+| `forge-forgejo` | Forgejo の REST API の薄いクライアントと、API・Webhook の型、Webhook の署名の検証 |
 
 `auth-core` は Redis などの特定のストレージに依存しない。OAuth state の保存先は
 `auth_core::state::StateStore` trait として切ってあるので、利用側が実装を与える。

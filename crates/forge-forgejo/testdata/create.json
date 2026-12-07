@@ -1,0 +1,42 @@
+{
+  "sha": "2222222222222222222222222222222222222222",
+  "ref": "feat/a",
+  "ref_type": "branch",
+  "repository": {
+    "id": 17,
+    "owner": {
+      "id": 3,
+      "login": "koyori",
+      "login_name": "",
+      "full_name": "",
+      "email": "",
+      "avatar_url": "https://code.example/avatars/3",
+      "username": "koyori"
+    },
+    "name": "task",
+    "full_name": "koyori/task",
+    "description": "",
+    "empty": false,
+    "private": false,
+    "fork": false,
+    "html_url": "https://code.example/git/koyori/task",
+    "clone_url": "https://code.example/git/koyori/task.git",
+    "default_branch": "main",
+    "created_at": "2026-01-02T03:04:05+09:00",
+    "updated_at": "2026-12-01T10:00:00+09:00",
+    "permissions": {
+      "admin": true,
+      "push": true,
+      "pull": true
+    }
+  },
+  "sender": {
+    "id": 5,
+    "login": "nelly",
+    "login_name": "",
+    "full_name": "Nelly",
+    "email": "nelly@noreply.code.example",
+    "avatar_url": "https://code.example/avatars/5",
+    "username": "nelly"
+  }
+}
