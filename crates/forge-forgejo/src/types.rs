@@ -189,6 +189,13 @@ pub struct PullReview {
     pub user: Option<User>,
     #[serde(default)]
     pub commit_id: String,
+    /// 本文。`null`・欠落は空文字。
+    #[serde(default, deserialize_with = "null_as_empty")]
+    pub body: String,
+}
+
+fn null_as_empty<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
 }
 
 /// 投稿するレビューの種類。Forgejo は `APPROVE` も受理するが保留のレビューにするので、
@@ -225,4 +232,25 @@ pub struct FileContents {
     #[serde(default)]
     pub content: Option<String>,
     pub size: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn pull_review_body_reads_present_missing_and_null() {
+        let base = json!({"id": 1, "state": "REQUEST_CHANGES", "user": null});
+        let read = |body: Option<serde_json::Value>| {
+            let mut v = base.clone();
+            if let Some(b) = body {
+                v["body"] = b;
+            }
+            serde_json::from_value::<PullReview>(v).unwrap().body
+        };
+        assert_eq!(read(Some(json!("直して"))), "直して");
+        assert_eq!(read(None), "");
+        assert_eq!(read(Some(json!(null))), "");
+    }
 }

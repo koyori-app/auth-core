@@ -327,6 +327,12 @@ impl ForgejoClient {
         self.get_page(&path, page, limit, &query).await
     }
 
+    /// `GET /repos/{owner}/{repo}/issues/{number}`
+    pub async fn issue(&self, repo: &Repository, number: i64) -> Result<Issue, ForgejoError> {
+        let path = format!("{}/issues/{number}", repo_path(repo));
+        self.get(&path, &[]).await
+    }
+
     /// `PATCH /repos/{owner}/{repo}/issues/{number}`
     pub async fn edit_issue(
         &self,
@@ -692,6 +698,7 @@ mod tests {
                 .and(query_param("page", "1"))
                 .and(query_param("limit", "10"))
                 .respond_with(ok(items(2, issue_json))),
+            mock("GET", "/api/v1/repos/o/r/issues/4").respond_with(ok(issue_json(4))),
             mock("PATCH", "/api/v1/repos/o/r/issues/4")
                 .and(body_json(json!({"state": "closed"})))
                 .respond_with(ok(issue_json(4))),
@@ -720,6 +727,12 @@ mod tests {
         assert_eq!(commits.items[0].commit.author.name, "n");
         c.list_commits(&r, "main", 1, 10).await.unwrap();
         assert_eq!(c.list_issues(&r, 1, 10).await.unwrap().items.len(), 2);
+        let issue = c.issue(&r, 4).await.unwrap();
+        assert_eq!(
+            (issue.number, issue.title.as_str(), issue.body.as_str()),
+            (4, "t", "b")
+        );
+        assert_eq!(issue.state, "open");
         let edit = EditIssue {
             state: Some("closed".into()),
             ..Default::default()
@@ -1020,6 +1033,26 @@ mod tests {
             .mount(&server)
             .await;
         assert!(client(server.uri()).current_user().await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn issue_404_is_status_and_200_reads_the_issue() {
+        let server = MockServer::start().await;
+        mock("GET", "/api/v1/repos/o/r/issues/7")
+            .respond_with(ResponseTemplate::new(404).set_body_string("{}"))
+            .mount(&server)
+            .await;
+        mock("GET", "/api/v1/repos/o/r/issues/8")
+            .respond_with(ok(issue_json(8)))
+            .mount(&server)
+            .await;
+        let c = client(server.uri());
+        let err = c.issue(&repo(), 7).await.unwrap_err();
+        assert!(
+            matches!(err, ForgejoError::Status { status: 404, .. }),
+            "{err:?}"
+        );
+        assert_eq!(c.issue(&repo(), 8).await.unwrap().number, 8);
     }
 
     #[tokio::test]
