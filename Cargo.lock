@@ -124,6 +124,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "auth-core-forgejo"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "auth-core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "wiremock",
+]
+
+[[package]]
 name = "auth-core-github"
 version = "0.1.0"
 dependencies = [
@@ -252,6 +266,7 @@ checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
  "num-traits",
+ "serde",
  "windows-link",
 ]
 
@@ -434,6 +449,24 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+]
+
+[[package]]
+name = "forge-forgejo"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "forge-core",
+ "hmac",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "thiserror",
+ "tokio",
+ "urlencoding",
+ "wiremock",
 ]
 
 [[package]]

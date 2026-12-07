@@ -1,0 +1,23 @@
+[package]
+name = "forge-forgejo"
+description = "Forgejo REST API client and webhook types"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+forge-core = { path = "../forge-core", version = "0.1.0" }
+chrono = { workspace = true, features = ["serde"] }
+hmac = { workspace = true }
+reqwest = { workspace = true, features = ["query"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
+thiserror = { workspace = true }
+urlencoding = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "net", "io-util"] }
+wiremock = "0.6"

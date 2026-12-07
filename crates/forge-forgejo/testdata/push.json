@@ -1,0 +1,99 @@
+{
+  "ref": "refs/heads/main",
+  "before": "1111111111111111111111111111111111111111",
+  "after": "3333333333333333333333333333333333333333",
+  "compare_url": "https://code.example/git/koyori/task/compare/1111111111111111111111111111111111111111...3333333333333333333333333333333333333333",
+  "commits": [
+    {
+      "id": "3333333333333333333333333333333333333333",
+      "message": "fix: 直す (TASK-1)\n",
+      "url": "https://code.example/git/koyori/task/commit/3333333333333333333333333333333333333333",
+      "author": {
+        "name": "Nelly",
+        "email": "nelly@example.com",
+        "username": "nelly"
+      },
+      "committer": {
+        "name": "Nelly",
+        "email": "nelly@example.com",
+        "username": "nelly"
+      },
+      "verification": null,
+      "timestamp": "2026-12-01T10:00:00+09:00",
+      "added": [],
+      "removed": [],
+      "modified": [
+        "README.md"
+      ]
+    }
+  ],
+  "total_commits": 1,
+  "head_commit": {
+    "id": "3333333333333333333333333333333333333333",
+    "message": "fix: 直す (TASK-1)\n",
+    "url": "https://code.example/git/koyori/task/commit/3333333333333333333333333333333333333333",
+    "author": {
+      "name": "Nelly",
+      "email": "nelly@example.com",
+      "username": "nelly"
+    },
+    "committer": {
+      "name": "Nelly",
+      "email": "nelly@example.com",
+      "username": "nelly"
+    },
+    "verification": null,
+    "timestamp": "2026-12-01T10:00:00+09:00",
+    "added": [],
+    "removed": [],
+    "modified": [
+      "README.md"
+    ]
+  },
+  "repository": {
+    "id": 17,
+    "owner": {
+      "id": 3,
+      "login": "koyori",
+      "login_name": "",
+      "full_name": "",
+      "email": "",
+      "avatar_url": "https://code.example/avatars/3",
+      "username": "koyori"
+    },
+    "name": "task",
+    "full_name": "koyori/task",
+    "description": "",
+    "empty": false,
+    "private": false,
+    "fork": false,
+    "html_url": "https://code.example/git/koyori/task",
+    "clone_url": "https://code.example/git/koyori/task.git",
+    "default_branch": "main",
+    "created_at": "2026-01-02T03:04:05+09:00",
+    "updated_at": "2026-12-01T10:00:00+09:00",
+    "permissions": {
+      "admin": true,
+      "push": true,
+      "pull": true
+    }
+  },
+  "pusher": {
+    "id": 5,
+    "login": "nelly",
+    "login_name": "",
+    "full_name": "Nelly",
+    "email": "nelly@noreply.code.example",
+    "avatar_url": "https://code.example/avatars/5",
+    "username": "nelly"
+  },
+  "sender": {
+    "id": 5,
+    "login": "nelly",
+    "login_name": "",
+    "full_name": "Nelly",
+    "email": "nelly@noreply.code.example",
+    "avatar_url": "https://code.example/avatars/5",
+    "username": "nelly"
+  }
+}
