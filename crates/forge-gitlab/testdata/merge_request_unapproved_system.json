@@ -1,0 +1,23 @@
+{
+  "object_kind": "merge_request",
+  "event_type": "merge_request",
+  "user": {"id": 1, "name": "Nelly", "username": "nelly"},
+  "project": {
+    "id": 15,
+    "name": "app",
+    "web_url": "https://gitlab.example.com/group/sub/app",
+    "path_with_namespace": "group/sub/app"
+  },
+  "object_attributes": {
+    "id": 99,
+    "iid": 3,
+    "title": "add feature",
+    "state": "opened",
+    "action": "unapproved",
+    "system": true,
+    "system_action": "approvals_reset_on_push",
+    "source_branch": "feat/a",
+    "target_branch": "main",
+    "url": "https://gitlab.example.com/group/sub/app/-/merge_requests/3"
+  }
+}

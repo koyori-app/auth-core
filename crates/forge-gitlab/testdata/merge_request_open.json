@@ -1,0 +1,32 @@
+{
+  "object_kind": "merge_request",
+  "event_type": "merge_request",
+  "user": {"id": 1, "name": "Nelly", "username": "nelly"},
+  "project": {
+    "id": 15,
+    "name": "app",
+    "web_url": "https://gitlab.example.com/group/sub/app",
+    "path_with_namespace": "group/sub/app"
+  },
+  "object_attributes": {
+    "id": 99,
+    "iid": 3,
+    "title": "Draft: add feature",
+    "state": "opened",
+    "action": "open",
+    "draft": true,
+    "source_branch": "feat/a",
+    "target_branch": "main",
+    "url": "https://gitlab.example.com/group/sub/app/-/merge_requests/3",
+    "last_commit": {
+      "id": "3333333333333333333333333333333333333333",
+      "message": "feat: add feature\n",
+      "title": "feat: add feature",
+      "timestamp": "2026-12-01T10:00:00+09:00",
+      "url": "https://gitlab.example.com/group/sub/app/-/commit/3333333333333333333333333333333333333333",
+      "author": {"name": "Nelly", "email": "nelly@example.com"}
+    }
+  },
+  "labels": [],
+  "changes": {}
+}
