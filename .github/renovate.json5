@@ -1,0 +1,48 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  // koyori-app/task の .github/renovate.json5 と同じ方針にする。
+  // このリポジトリに無い物（npm、Docker、Coder のイメージ、workspace-hack）の
+  // 規則は移していない。task の側の方針を変えたら、ここも合わせる。
+  "extends": ["config:recommended"],
+  "ignorePresets": [":prHourlyLimit2"],
+  // 窓は月曜の 5 時から 9 時（JST）にする。task と同じ窓。
+  // before 9am だけでは窓の始まりが無く、月曜の 0 時から PR と CI が湧く。
+  // 人が寝ている明け方に湧かせ、朝には捌けているようにする。
+  "schedule": ["after 5am and before 9am on monday"],
+  "timezone": "Asia/Tokyo",
+  // 既定では自動で merge しない。自動で merge するのは packageRules に書いた物だけ。
+  // major の更新と rust-toolchain.toml の更新は、どの規則にも当たらないので人が見る。
+  // toolchain の更新は lint の増減で CI が落ちうる。
+  "automerge": false,
+  // rebase するのは、衝突した時だけにする。
+  // 既定の auto は、automerge を持つ規則の PR を main が進むたびに rebase し、
+  // そのたびに CI が走る。Actions の待ち行列は org で共有しているので、
+  // task の CI も押し退ける。
+  // main には枝の保護も ruleset も無く、PR が最新であることを強いていない。
+  // そのため、rebase しなくても automerge は止まらない。
+  // 二つの更新が互いに試されないまま続けて入りうる。main への push で
+  // build・clippy・test が走るので、壊れればそこで分かる。
+  "rebaseWhen": "conflicted",
+  // このラベルを貼った PR だけは、main より遅れるたびに rebase する。
+  // merge する前に最新の main で試し直したい PR に貼る。
+  "keepUpdatedLabel": "dependencies/keep-updated",
+  "prHourlyLimit": 100,
+  "prConcurrentLimit": 100,
+  "branchConcurrentLimit": 100,
+  "labels": ["dependencies"],
+  "packageRules": [
+    {
+      "matchManagers": ["github-actions"],
+      "automerge": true,
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      // 公開から 1 日おいてから automerge する（供給網への攻撃の冷却）。
+      "minimumReleaseAge": "1 day"
+    },
+    {
+      "matchManagers": ["cargo"],
+      "automerge": true,
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "minimumReleaseAge": "1 day"
+    }
+  ]
+}
