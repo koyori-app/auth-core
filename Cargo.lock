@@ -483,6 +483,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-gitlab"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "chrono",
+ "hmac",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "thiserror",
+ "tokio",
+ "urlencoding",
+ "wiremock",
+]
+
+[[package]]
 name = "form_urlencoded"
 version = "1.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

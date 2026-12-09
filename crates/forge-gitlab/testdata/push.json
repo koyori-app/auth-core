@@ -1,0 +1,34 @@
+{
+  "object_kind": "push",
+  "event_name": "push",
+  "before": "1111111111111111111111111111111111111111",
+  "after": "2222222222222222222222222222222222222222",
+  "ref": "refs/heads/main",
+  "ref_protected": true,
+  "checkout_sha": "2222222222222222222222222222222222222222",
+  "user_id": 4,
+  "user_name": "Nelly",
+  "user_username": "nelly",
+  "project_id": 15,
+  "project": {
+    "id": 15,
+    "name": "app",
+    "web_url": "https://gitlab.example.com/group/sub/app",
+    "path_with_namespace": "group/sub/app",
+    "default_branch": "main"
+  },
+  "commits": [
+    {
+      "id": "2222222222222222222222222222222222222222",
+      "message": "fix: something\n",
+      "title": "fix: something",
+      "timestamp": "2026-12-01T10:00:00+09:00",
+      "url": "https://gitlab.example.com/group/sub/app/-/commit/2222222222222222222222222222222222222222",
+      "author": {"name": "Nelly", "email": "nelly@example.com"},
+      "added": [],
+      "modified": ["README.md"],
+      "removed": []
+    }
+  ],
+  "total_commits_count": 1
+}

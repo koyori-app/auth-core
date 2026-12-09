@@ -1,0 +1,29 @@
+{
+  "object_kind": "note",
+  "event_type": "note",
+  "user": {"id": 1, "name": "Nelly", "username": "nelly"},
+  "project_id": 15,
+  "project": {
+    "id": 15,
+    "name": "app",
+    "web_url": "https://gitlab.example.com/group/sub/app",
+    "path_with_namespace": "group/sub/app"
+  },
+  "object_attributes": {
+    "id": 1244,
+    "note": "looks good",
+    "noteable_type": "MergeRequest",
+    "author_id": 1,
+    "project_id": 15,
+    "noteable_id": 99,
+    "system": false,
+    "action": "create",
+    "url": "https://gitlab.example.com/group/sub/app/-/merge_requests/3#note_1244"
+  },
+  "merge_request": {
+    "id": 99,
+    "iid": 3,
+    "title": "add feature",
+    "state": "opened"
+  }
+}

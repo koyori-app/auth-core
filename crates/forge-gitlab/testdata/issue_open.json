@@ -1,0 +1,23 @@
+{
+  "object_kind": "issue",
+  "event_type": "issue",
+  "user": {"id": 1, "name": "Nelly", "username": "nelly"},
+  "project": {
+    "id": 15,
+    "name": "app",
+    "web_url": "https://gitlab.example.com/group/sub/app",
+    "path_with_namespace": "group/sub/app"
+  },
+  "object_attributes": {
+    "id": 301,
+    "iid": 4,
+    "title": "Something is broken",
+    "description": null,
+    "state": "opened",
+    "action": "open",
+    "confidential": false,
+    "type": "Issue",
+    "url": "https://gitlab.example.com/group/sub/app/-/issues/4"
+  },
+  "labels": []
+}
