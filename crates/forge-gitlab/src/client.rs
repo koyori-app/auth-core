@@ -1,7 +1,7 @@
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, LINK, RETRY_AFTER, USER_AGENT};
 use reqwest::{Method, RequestBuilder, Response};
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::error::GitlabError;
@@ -170,6 +170,16 @@ fn decode<T: DeserializeOwned>(body: &[u8]) -> Result<T, GitlabError> {
     serde_json::from_slice(body).map_err(GitlabError::Decode)
 }
 
+/// `GET /projects/:id/repository/compare` の応答のうち使う項目。
+#[derive(Deserialize)]
+struct CompareResponse {
+    commits: Vec<Commit>,
+    #[serde(default)]
+    compare_timeout: bool,
+    #[serde(default)]
+    compare_same_ref: bool,
+}
+
 impl GitlabClient {
     pub fn new(http: reqwest::Client, base_url: impl Into<String>, auth: GitlabAuth) -> Self {
         Self {
@@ -326,6 +336,68 @@ impl GitlabClient {
     ) -> Result<MergeRequest, GitlabError> {
         let path = format!("{}/merge_requests/{iid}", Self::project_path(project)?);
         self.get(&path, &[]).await
+    }
+
+    /// `GET /projects/:id/merge_requests/:merge_request_iid/commits`
+    ///
+    /// 並びは新しい順（[`GitlabClient::compare`] と逆）。並びは文書に無く、向きを選ぶ引数も
+    /// 無い。GitLab の実装が、古い順の比較の結果を逆にして保存し、その順で返す。
+    ///
+    /// GitLab は `per_page` を 100 で頭打ちにする。続きがあるかは件数でなく
+    /// [`Page::next_page`] で見る。
+    pub async fn list_merge_request_commits(
+        &self,
+        project: &ProjectRef,
+        iid: i64,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Page<Commit>, GitlabError> {
+        let path = format!(
+            "{}/merge_requests/{iid}/commits",
+            Self::project_path(project)?
+        );
+        self.get_page(&path, page, per_page, &[]).await
+    }
+
+    /// `GET /projects/:id/repository/compare?from={from}&to={to}&straight={straight}`
+    ///
+    /// `to` から辿れて `from` から辿れないコミットを古い順に返す（並びは文書に無く、
+    /// GitLab の実装による）。`straight` は差分の取り方（`true` で `from..to`、`false` で
+    /// merge base からの `from...to`）で、実装ではコミットの一覧は変わらない。
+    /// `from` か `to` が無ければ `404`（[`GitlabError::Status`]）。
+    ///
+    /// GitLab はページに分けず、コミットを全件返す。`compare_timeout` が `true` でも欠けるのは
+    /// 差分だけ（文書に明記がある）。そのため、こちらで 2 つの上限を置く。
+    ///
+    /// - `max_commits`: 超えたら新しい方を残して切る。切ったことは
+    ///   [`Comparison::total_commits`] で分かる。
+    /// - `max_bytes`: 応答の本文の上限。超えたら [`GitlabError::TooLarge`] で、コミットは
+    ///   1 件も返さない。本文は省けない差分を含むので、コミットが少なくても超えうる。
+    pub async fn compare(
+        &self,
+        project: &ProjectRef,
+        from: &str,
+        to: &str,
+        straight: bool,
+        max_commits: usize,
+        max_bytes: usize,
+    ) -> Result<Comparison, GitlabError> {
+        let path = format!("{}/repository/compare", Self::project_path(project)?);
+        let straight = if straight { "true" } else { "false" };
+        let req = self.request(Method::GET, &path)?.query(&[
+            ("from", from),
+            ("to", to),
+            ("straight", straight),
+        ]);
+        let mut resp: CompareResponse = decode(&send_limited(req, max_bytes).await?)?;
+        let total = resp.commits.len();
+        resp.commits.drain(..total.saturating_sub(max_commits));
+        Ok(Comparison {
+            commits: resp.commits,
+            total_commits: total as i64,
+            compare_timeout: resp.compare_timeout,
+            compare_same_ref: resp.compare_same_ref,
+        })
     }
 
     /// `GET /projects/:id/merge_requests/:merge_request_iid/notes?sort=asc&order_by=created_at`
@@ -993,6 +1065,228 @@ mod tests {
         assert_eq!(next_page(&split, 2), Some(3));
         assert_eq!(next_page(&HeaderMap::new(), 1), None);
         assert_eq!(next_page(&link_only, u32::MAX), None);
+    }
+
+    /// `n` を 64 桁（SHA-256）の 16 進にした SHA。
+    fn sha256(n: usize) -> String {
+        format!("{n:064x}")
+    }
+
+    fn commit_json(n: usize) -> Value {
+        let id = sha256(n);
+        json!({
+            "id": id, "short_id": &id[..11], "title": "t", "message": format!("t{n}\n\nbody"),
+            "parent_ids": [], "author_name": "A",
+            "authored_date": DATE, "committer_name": "C",
+            "committed_date": "2026-12-02T10:00:00+09:00", "created_at": DATE,
+            "trailers": {}, "extended_trailers": {},
+            "web_url": format!("https://gitlab.example.com/group/sub/app/-/commit/{id}"),
+        })
+    }
+
+    fn compare_json(commits: usize, timeout: bool) -> Value {
+        json!({
+            "commit": null, "commits": items(commits, commit_json),
+            "diffs": [{"old_path": "a", "new_path": "a", "diff": "@@ -1 +1 @@"}],
+            "compare_timeout": timeout, "compare_same_ref": commits == 0,
+            "web_url": "https://gitlab.example.com/group/sub/app/-/compare/a...b",
+        })
+    }
+
+    fn ids(commits: &[Commit]) -> Vec<&str> {
+        commits.iter().map(|c| c.id.as_str()).collect()
+    }
+
+    #[tokio::test]
+    async fn merge_request_commits_are_paged_in_the_order_sent() {
+        let server = MockServer::start().await;
+        // 新しい順（番号の大きい方が新しい）。2 ページ目は per_page に満たないが続きがある。
+        let page = |ns: &[usize]| ok(ns.iter().map(|&n| commit_json(n)).collect());
+        for (n, response) in [
+            (1, page(&[4, 3]).insert_header("x-next-page", "2")),
+            (
+                2,
+                page(&[2])
+                    .insert_header("x-next-page", "3")
+                    .insert_header("link", link(&[("next", 3)])),
+            ),
+            (3, page(&[1]).insert_header("x-next-page", "")),
+        ] {
+            mock(
+                "GET",
+                "/gitlab/api/v4/projects/group%2Fsub%2Fapp/merge_requests/3/commits",
+            )
+            .and(query_param("page", n.to_string()))
+            .and(query_param("per_page", "2"))
+            .respond_with(response)
+            .expect(1)
+            .mount(&server)
+            .await;
+        }
+        let c = client(format!("{}/gitlab", server.uri()));
+        let (mut next, mut seen) = (Some(1), vec![]);
+        while let Some(page) = next {
+            let p = c
+                .list_merge_request_commits(&nested(), 3, page, 2)
+                .await
+                .unwrap();
+            seen.extend(p.items);
+            next = p.next_page;
+        }
+        assert_eq!(ids(&seen), [sha256(4), sha256(3), sha256(2), sha256(1)]);
+        let first = &seen[0];
+        assert_eq!(first.id.len(), 64);
+        assert_eq!(first.message, "t4\n\nbody");
+        assert_eq!(first.author_name, "A");
+        assert_eq!(
+            first.authored_date.to_rfc3339(),
+            "2026-12-01T01:00:00+00:00"
+        );
+        assert_eq!(
+            first.committed_date.to_rfc3339(),
+            "2026-12-02T01:00:00+00:00"
+        );
+        assert!(first.web_url.ends_with(&sha256(4)), "{}", first.web_url);
+    }
+
+    #[tokio::test]
+    async fn merge_request_without_commits_is_an_empty_last_page() {
+        let server = MockServer::start().await;
+        mock("GET", "/api/v4/projects/15/merge_requests/3/commits")
+            .respond_with(ok(json!([])).insert_header("x-next-page", ""))
+            .mount(&server)
+            .await;
+        let p = client(server.uri())
+            .list_merge_request_commits(&ProjectRef::Id(15), 3, 1, 100)
+            .await
+            .unwrap();
+        assert_eq!((p.items, p.next_page), (vec![], None));
+    }
+
+    #[tokio::test]
+    async fn compare_sends_refs_as_query_under_the_subpath() {
+        let server = MockServer::start().await;
+        let (from, to) = (sha256(10), "feat/x y&z");
+        for (straight, commits) in [("false", 3), ("true", 1)] {
+            mock(
+                "GET",
+                "/gitlab/api/v4/projects/group%2Fsub%2Fapp/repository/compare",
+            )
+            .and(query_param("from", from.as_str()))
+            .and(query_param("to", to))
+            .and(query_param("straight", straight))
+            .respond_with(ok(compare_json(commits, false)))
+            .expect(1)
+            .mount(&server)
+            .await;
+        }
+        let c = client(format!("{}/gitlab", server.uri()));
+        for (straight, commits) in [(false, 3), (true, 1)] {
+            let got = c
+                .compare(&nested(), &from, to, straight, 100, 1 << 20)
+                .await
+                .unwrap();
+            assert_eq!(
+                ids(&got.commits),
+                (0..commits).map(sha256).collect::<Vec<_>>()
+            );
+            assert_eq!(got.total_commits, commits as i64);
+            assert!(!got.compare_timeout && !got.compare_same_ref);
+        }
+    }
+
+    async fn compare_with(
+        response: ResponseTemplate,
+        max_commits: usize,
+        max_bytes: usize,
+    ) -> Result<Comparison, GitlabError> {
+        let server = MockServer::start().await;
+        mock("GET", "/api/v4/projects/15/repository/compare")
+            .respond_with(response)
+            .expect(1)
+            .mount(&server)
+            .await;
+        client(server.uri())
+            .compare(&ProjectRef::Id(15), "a", "b", false, max_commits, max_bytes)
+            .await
+    }
+
+    #[tokio::test]
+    async fn compare_keeps_the_newest_commits_and_tells_the_total() {
+        // 古い順に 0..5。上限ちょうどは切らない。
+        for (max, kept) in [(6, 0..5), (5, 0..5), (4, 1..5), (1, 4..5), (0, 5..5)] {
+            let got = compare_with(ok(compare_json(5, false)), max, 1 << 20)
+                .await
+                .unwrap();
+            assert_eq!(
+                ids(&got.commits),
+                kept.map(sha256).collect::<Vec<_>>(),
+                "max {max}"
+            );
+            assert_eq!(got.total_commits, 5, "max {max}");
+        }
+    }
+
+    #[tokio::test]
+    async fn compare_timeout_does_not_drop_commits() {
+        let got = compare_with(ok(compare_json(3, true)), 3, 1 << 20)
+            .await
+            .unwrap();
+        assert!(got.compare_timeout);
+        assert_eq!((got.commits.len(), got.total_commits), (3, 3));
+    }
+
+    #[tokio::test]
+    async fn compare_of_the_same_ref_is_empty() {
+        let got = compare_with(ok(compare_json(0, false)), 3, 1 << 20)
+            .await
+            .unwrap();
+        assert!(got.compare_same_ref);
+        assert_eq!((got.commits, got.total_commits), (vec![], 0));
+    }
+
+    #[tokio::test]
+    async fn compare_rejects_a_body_over_max_bytes() {
+        let body = compare_json(1, false);
+        let len = serde_json::to_vec(&body).unwrap().len();
+        // 上限ちょうどは通る。
+        let got = compare_with(ok(body.clone()), 3, len).await.unwrap();
+        assert_eq!(got.commits.len(), 1);
+        let err = compare_with(ok(body), 3, len - 1).await.unwrap_err();
+        assert!(
+            matches!(err, GitlabError::TooLarge { limit } if limit == len - 1),
+            "{err:?}"
+        );
+        assert!(!err.is_transient());
+    }
+
+    #[tokio::test]
+    async fn commit_endpoints_return_not_found_and_rate_limit_as_status() {
+        for (code, transient, wait) in [(404, false, None), (429, true, Some(30))] {
+            let response = || {
+                let r = ResponseTemplate::new(code).set_body_string("{}");
+                match wait {
+                    Some(secs) => r.insert_header("retry-after", secs.to_string()),
+                    None => r,
+                }
+            };
+            let server = MockServer::start().await;
+            mock("GET", "/api/v4/projects/15/merge_requests/3/commits")
+                .respond_with(response())
+                .expect(1)
+                .mount(&server)
+                .await;
+            let list = client(server.uri())
+                .list_merge_request_commits(&ProjectRef::Id(15), 3, 1, 100)
+                .await
+                .unwrap_err();
+            let compare = compare_with(response(), 3, 1 << 20).await.unwrap_err();
+            for err in [list, compare] {
+                assert_eq!(err.status(), Some(code), "{err:?}");
+                assert_eq!(err.retry_after(), wait, "{err:?}");
+                assert_eq!(err.is_transient(), transient, "{err:?}");
+            }
+        }
     }
 
     async fn status_of(response: ResponseTemplate) -> GitlabError {
