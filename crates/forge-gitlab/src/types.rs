@@ -186,6 +186,35 @@ pub struct MergeRequest {
     pub merged_at: Option<DateTime<Utc>>,
 }
 
+/// コミット。メールアドレスは持たない（応答にはある）。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Commit {
+    /// 省略しない SHA。SHA-1 のリポジトリで 40 桁、SHA-256 で 64 桁。
+    pub id: String,
+    /// 題と本文。
+    pub message: String,
+    /// git の author の名前。GitLab の利用者名ではない（応答に利用者は無い）。
+    pub author_name: String,
+    pub authored_date: DateTime<Utc>,
+    pub committed_date: DateTime<Utc>,
+    pub web_url: String,
+}
+
+/// [`GitlabClient::compare`] の結果。差分（`diffs`）は持たない。
+///
+/// [`GitlabClient::compare`]: crate::GitlabClient::compare
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Comparison {
+    /// 古い順。`max_commits` を超えたときは新しい方の `max_commits` 件。
+    pub commits: Vec<Commit>,
+    /// `max_commits` で切る前の件数。`commits` より多ければ、古い方が欠けている。
+    pub total_commits: i64,
+    /// GitLab が差分の一覧を上限か時間切れで打ち切った。`commits` は欠けない。
+    pub compare_timeout: bool,
+    /// `from` と `to` が同じコミットを指す（`commits` は空）。
+    pub compare_same_ref: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Note {
     pub id: i64,
