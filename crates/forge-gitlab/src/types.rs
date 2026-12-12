@@ -227,6 +227,33 @@ pub struct Note {
     pub updated_at: DateTime<Utc>,
 }
 
+/// MR の reviewer と、その人の review の状態（`GET .../merge_requests/:iid/reviewers`）。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MergeRequestReviewer {
+    pub user: User,
+    /// `unreviewed` / `reviewed` / `requested_changes` / `approved` など。GitLab の値のまま持つ。
+    pub state: String,
+}
+
+/// 下書きの一括公開（`bulk_publish`）で設定する、呼んだ利用者の review の状態。
+///
+/// GitLab の文書の値は `requested_changes` と `reviewed` の二つ。承認（`approved`）は無い。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewerState {
+    RequestedChanges,
+    Reviewed,
+}
+
+impl ReviewerState {
+    /// API に送る値。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RequestedChanges => "requested_changes",
+            Self::Reviewed => "reviewed",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Issue {
     pub id: i64,

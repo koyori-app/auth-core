@@ -481,6 +481,49 @@ impl GitlabClient {
         self.send_discard(Method::POST, &path).await
     }
 
+    /// `GET /projects/:id/merge_requests/:merge_request_iid/reviewers`
+    ///
+    /// MR の reviewer と、それぞれの review の状態。reviewer が居なければ空。
+    pub async fn list_merge_request_reviewers(
+        &self,
+        project: &ProjectRef,
+        iid: i64,
+    ) -> Result<Vec<MergeRequestReviewer>, GitlabError> {
+        let path = format!(
+            "{}/merge_requests/{iid}/reviewers",
+            Self::project_path(project)?
+        );
+        self.get(&path, &[]).await
+    }
+
+    /// `POST /projects/:id/merge_requests/:merge_request_iid/draft_notes/bulk_publish`
+    ///
+    /// 呼んだ利用者の下書きを全て公開し、`reviewer_state` があれば review の状態を変える。
+    /// 下書きが 0 件でも `204` で、状態だけが変わる。応答に本文は無い。
+    ///
+    /// `reviewer_state` は、文書では 19.7 で入った `ids` と別の欄で、入った版を文書は書かない。
+    /// v19.1.0-ee の `lib/api/draft_notes.rb` の `bulk_publish` は `id` と `merge_request_iid` しか
+    /// 宣言せず、古い版では黙って無視される見込みなので、効いたかは
+    /// [`list_merge_request_reviewers`](Self::list_merge_request_reviewers) で読み直すこと。
+    /// 「変更要求できぬ時は `reviewed` になる」と文書にある（19.6 から変更の要求には承認の権限が要る）。
+    pub async fn bulk_publish_draft_notes(
+        &self,
+        project: &ProjectRef,
+        iid: i64,
+        reviewer_state: Option<ReviewerState>,
+    ) -> Result<(), GitlabError> {
+        let path = format!(
+            "{}/merge_requests/{iid}/draft_notes/bulk_publish",
+            Self::project_path(project)?
+        );
+        let body = match reviewer_state {
+            Some(state) => json!({ "reviewer_state": state.as_str() }),
+            None => json!({}),
+        };
+        send(self.request(Method::POST, &path)?.json(&body)).await?;
+        Ok(())
+    }
+
     /// `GET /projects/:id/issues`
     ///
     /// 状態を絞らず全て返す。機密の Issue（[`Issue::confidential`]）を除くかは使う側が決める。
@@ -968,6 +1011,102 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.status(), Some(409));
         assert!(!err.is_transient());
+    }
+
+    #[tokio::test]
+    async fn reviewers_are_read_with_their_states() {
+        let server = MockServer::start().await;
+        mock("GET", "/api/v4/projects/15/merge_requests/3/reviewers")
+            .respond_with(ok(json!([
+                {"user": user(), "state": "requested_changes", "created_at": DATE},
+                {"user": {"id": 2, "username": "v", "name": "V"}, "state": "unreviewed", "created_at": DATE},
+            ])))
+            .expect(1)
+            .mount(&server)
+            .await;
+        mock("GET", "/api/v4/projects/15/merge_requests/4/reviewers")
+            .respond_with(ok(json!([])))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let c = client(server.uri());
+        let reviewers = c
+            .list_merge_request_reviewers(&ProjectRef::Id(15), 3)
+            .await
+            .unwrap();
+        assert_eq!(reviewers.len(), 2);
+        assert_eq!(reviewers[0].user.id, 1);
+        assert_eq!(reviewers[0].state, "requested_changes");
+        assert_eq!(reviewers[1].state, "unreviewed");
+        assert!(
+            c.list_merge_request_reviewers(&ProjectRef::Id(15), 4)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn bulk_publish_sends_the_reviewer_state_and_nothing_else() {
+        let server = MockServer::start().await;
+        mock(
+            "POST",
+            "/api/v4/projects/group%2Fsub%2Fapp/merge_requests/3/draft_notes/bulk_publish",
+        )
+        .and(body_json(json!({"reviewer_state": "requested_changes"})))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+        mock(
+            "POST",
+            "/api/v4/projects/group%2Fsub%2Fapp/merge_requests/3/draft_notes/bulk_publish",
+        )
+        .and(body_json(json!({"reviewer_state": "reviewed"})))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+        mock(
+            "POST",
+            "/api/v4/projects/group%2Fsub%2Fapp/merge_requests/3/draft_notes/bulk_publish",
+        )
+        .and(body_json(json!({})))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+        let c = client(server.uri());
+        let p = nested();
+        c.bulk_publish_draft_notes(&p, 3, Some(ReviewerState::RequestedChanges))
+            .await
+            .unwrap();
+        c.bulk_publish_draft_notes(&p, 3, Some(ReviewerState::Reviewed))
+            .await
+            .unwrap();
+        c.bulk_publish_draft_notes(&p, 3, None).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn bulk_publish_errors_keep_their_status() {
+        let server = MockServer::start().await;
+        for (iid, status) in [(1, 401), (2, 403), (3, 404), (4, 429), (5, 500)] {
+            mock(
+                "POST",
+                &format!("/api/v4/projects/15/merge_requests/{iid}/draft_notes/bulk_publish"),
+            )
+            .respond_with(ResponseTemplate::new(status).set_body_string("{}"))
+            .mount(&server)
+            .await;
+        }
+        let c = client(server.uri());
+        for (iid, status) in [(1, 401), (2, 403), (3, 404), (4, 429), (5, 500)] {
+            let err = c
+                .bulk_publish_draft_notes(&ProjectRef::Id(15), iid, Some(ReviewerState::Reviewed))
+                .await
+                .unwrap_err();
+            assert_eq!(err.status(), Some(status));
+        }
     }
 
     async fn mount_pages(server: &MockServer, p: &str, pages: Vec<ResponseTemplate>) {
