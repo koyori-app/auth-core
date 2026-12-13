@@ -484,16 +484,19 @@ impl GitlabClient {
     /// `GET /projects/:id/merge_requests/:merge_request_iid/reviewers`
     ///
     /// MR の reviewer と、それぞれの review の状態。reviewer が居なければ空。
+    /// GitLab はページに分けて返す（既定は 20 件）ので、続きは [`Page::next_page`] で読む。
     pub async fn list_merge_request_reviewers(
         &self,
         project: &ProjectRef,
         iid: i64,
-    ) -> Result<Vec<MergeRequestReviewer>, GitlabError> {
+        page: u32,
+        per_page: u32,
+    ) -> Result<Page<MergeRequestReviewer>, GitlabError> {
         let path = format!(
             "{}/merge_requests/{iid}/reviewers",
             Self::project_path(project)?
         );
-        self.get(&path, &[]).await
+        self.get_page(&path, page, per_page, &[]).await
     }
 
     /// `POST /projects/:id/merge_requests/:merge_request_iid/draft_notes/bulk_publish`
@@ -1013,37 +1016,116 @@ mod tests {
         assert!(!err.is_transient());
     }
 
+    fn reviewer_json(id: usize) -> Value {
+        json!({
+            "user": {"id": id, "username": format!("u{id}"), "name": format!("U{id}")},
+            "state": if id.is_multiple_of(2) { "requested_changes" } else { "unreviewed" },
+            "created_at": DATE,
+        })
+    }
+
     #[tokio::test]
     async fn reviewers_are_read_with_their_states() {
         let server = MockServer::start().await;
         mock("GET", "/api/v4/projects/15/merge_requests/3/reviewers")
+            .and(query_param("page", "1"))
+            .and(query_param("per_page", "100"))
             .respond_with(ok(json!([
                 {"user": user(), "state": "requested_changes", "created_at": DATE},
                 {"user": {"id": 2, "username": "v", "name": "V"}, "state": "unreviewed", "created_at": DATE},
-            ])))
+            ]))
+            .insert_header("x-next-page", ""))
             .expect(1)
             .mount(&server)
             .await;
         mock("GET", "/api/v4/projects/15/merge_requests/4/reviewers")
-            .respond_with(ok(json!([])))
+            .respond_with(ok(json!([])).insert_header("x-next-page", ""))
             .expect(1)
             .mount(&server)
             .await;
         let c = client(server.uri());
         let reviewers = c
-            .list_merge_request_reviewers(&ProjectRef::Id(15), 3)
+            .list_merge_request_reviewers(&ProjectRef::Id(15), 3, 1, 100)
             .await
             .unwrap();
+        assert_eq!(reviewers.next_page, None);
+        let reviewers = reviewers.items;
         assert_eq!(reviewers.len(), 2);
         assert_eq!(reviewers[0].user.id, 1);
         assert_eq!(reviewers[0].state, "requested_changes");
         assert_eq!(reviewers[1].state, "unreviewed");
-        assert!(
-            c.list_merge_request_reviewers(&ProjectRef::Id(15), 4)
+        // reviewer が居なければ空の最後のページ
+        let empty = c
+            .list_merge_request_reviewers(&ProjectRef::Id(15), 4, 1, 100)
+            .await
+            .unwrap();
+        assert_eq!((empty.items, empty.next_page), (vec![], None));
+    }
+
+    /// 既定の 20 件を超えると二ページ目がある。`x-next-page` でも、`Link` の `rel="next"` だけでも
+    /// 続きを読み、最後の reviewer まで届く（応答の URL は辿らない）。
+    #[tokio::test]
+    async fn reviewers_beyond_one_page_are_read_page_by_page() {
+        for (label, page1) in [
+            (
+                "x-next-page",
+                ok(items(20, |i| reviewer_json(i + 1))).insert_header("x-next-page", "2"),
+            ),
+            (
+                "link",
+                ok(items(20, |i| reviewer_json(i + 1))).insert_header("link", link(&[("next", 2)])),
+            ),
+        ] {
+            let server = MockServer::start().await;
+            mock_pages_of_reviewers(
+                &server,
+                vec![
+                    page1,
+                    ok(items(3, |i| reviewer_json(i + 21))).insert_header("x-next-page", ""),
+                ],
+            )
+            .await;
+            let c = client(server.uri());
+            let (mut page, mut seen, mut nexts) = (1, vec![], vec![]);
+            // 続きを取り違えて回り続ける時に止める歯止め（ページは 2 つ）
+            for _ in 0..5 {
+                let p = c
+                    .list_merge_request_reviewers(&ProjectRef::Id(15), 3, page, 20)
+                    .await
+                    .unwrap();
+                seen.extend(p.items.into_iter().map(|r| r.user.id));
+                nexts.push(p.next_page);
+                match p.next_page {
+                    Some(next) => page = next,
+                    None => break,
+                }
+            }
+            assert_eq!(seen, (1..=23).collect::<Vec<i64>>(), "{label}");
+            assert_eq!(nexts, vec![Some(2), None], "{label}");
+            let hosts: Vec<_> = server
+                .received_requests()
                 .await
                 .unwrap()
-                .is_empty()
-        );
+                .iter()
+                .map(|r| r.url.host_str().unwrap().to_string())
+                .collect();
+            assert!(
+                hosts.iter().all(|h| !h.contains("elsewhere")),
+                "{label}: {hosts:?}"
+            );
+        }
+    }
+
+    async fn mock_pages_of_reviewers(server: &MockServer, pages: Vec<ResponseTemplate>) {
+        for (i, page) in pages.into_iter().enumerate() {
+            mock("GET", "/api/v4/projects/15/merge_requests/3/reviewers")
+                .and(query_param("page", (i + 1).to_string()))
+                .and(query_param("per_page", "20"))
+                .respond_with(page)
+                .expect(1)
+                .mount(server)
+                .await;
+        }
     }
 
     #[tokio::test]
