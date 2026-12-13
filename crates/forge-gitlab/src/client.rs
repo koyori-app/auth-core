@@ -481,6 +481,52 @@ impl GitlabClient {
         self.send_discard(Method::POST, &path).await
     }
 
+    /// `GET /projects/:id/merge_requests/:merge_request_iid/reviewers`
+    ///
+    /// MR の reviewer と、それぞれの review の状態。reviewer が居なければ空。
+    /// GitLab はページに分けて返す（既定は 20 件）ので、続きは [`Page::next_page`] で読む。
+    pub async fn list_merge_request_reviewers(
+        &self,
+        project: &ProjectRef,
+        iid: i64,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Page<MergeRequestReviewer>, GitlabError> {
+        let path = format!(
+            "{}/merge_requests/{iid}/reviewers",
+            Self::project_path(project)?
+        );
+        self.get_page(&path, page, per_page, &[]).await
+    }
+
+    /// `POST /projects/:id/merge_requests/:merge_request_iid/draft_notes/bulk_publish`
+    ///
+    /// 呼んだ利用者の下書きを全て公開し、`reviewer_state` があれば review の状態を変える。
+    /// 下書きが 0 件でも `204` で、状態だけが変わる。応答に本文は無い。
+    ///
+    /// `reviewer_state` は、文書では 19.7 で入った `ids` と別の欄で、入った版を文書は書かない。
+    /// v19.1.0-ee の `lib/api/draft_notes.rb` の `bulk_publish` は `id` と `merge_request_iid` しか
+    /// 宣言せず、古い版では黙って無視される見込みなので、効いたかは
+    /// [`list_merge_request_reviewers`](Self::list_merge_request_reviewers) で読み直すこと。
+    /// 「変更要求できぬ時は `reviewed` になる」と文書にある（19.6 から変更の要求には承認の権限が要る）。
+    pub async fn bulk_publish_draft_notes(
+        &self,
+        project: &ProjectRef,
+        iid: i64,
+        reviewer_state: Option<ReviewerState>,
+    ) -> Result<(), GitlabError> {
+        let path = format!(
+            "{}/merge_requests/{iid}/draft_notes/bulk_publish",
+            Self::project_path(project)?
+        );
+        let body = match reviewer_state {
+            Some(state) => json!({ "reviewer_state": state.as_str() }),
+            None => json!({}),
+        };
+        send(self.request(Method::POST, &path)?.json(&body)).await?;
+        Ok(())
+    }
+
     /// `GET /projects/:id/issues`
     ///
     /// 状態を絞らず全て返す。機密の Issue（[`Issue::confidential`]）を除くかは使う側が決める。
@@ -968,6 +1014,181 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.status(), Some(409));
         assert!(!err.is_transient());
+    }
+
+    fn reviewer_json(id: usize) -> Value {
+        json!({
+            "user": {"id": id, "username": format!("u{id}"), "name": format!("U{id}")},
+            "state": if id.is_multiple_of(2) { "requested_changes" } else { "unreviewed" },
+            "created_at": DATE,
+        })
+    }
+
+    #[tokio::test]
+    async fn reviewers_are_read_with_their_states() {
+        let server = MockServer::start().await;
+        mock("GET", "/api/v4/projects/15/merge_requests/3/reviewers")
+            .and(query_param("page", "1"))
+            .and(query_param("per_page", "100"))
+            .respond_with(ok(json!([
+                {"user": user(), "state": "requested_changes", "created_at": DATE},
+                {"user": {"id": 2, "username": "v", "name": "V"}, "state": "unreviewed", "created_at": DATE},
+            ]))
+            .insert_header("x-next-page", ""))
+            .expect(1)
+            .mount(&server)
+            .await;
+        mock("GET", "/api/v4/projects/15/merge_requests/4/reviewers")
+            .respond_with(ok(json!([])).insert_header("x-next-page", ""))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let c = client(server.uri());
+        let reviewers = c
+            .list_merge_request_reviewers(&ProjectRef::Id(15), 3, 1, 100)
+            .await
+            .unwrap();
+        assert_eq!(reviewers.next_page, None);
+        let reviewers = reviewers.items;
+        assert_eq!(reviewers.len(), 2);
+        assert_eq!(reviewers[0].user.id, 1);
+        assert_eq!(reviewers[0].state, "requested_changes");
+        assert_eq!(reviewers[1].state, "unreviewed");
+        // reviewer が居なければ空の最後のページ
+        let empty = c
+            .list_merge_request_reviewers(&ProjectRef::Id(15), 4, 1, 100)
+            .await
+            .unwrap();
+        assert_eq!((empty.items, empty.next_page), (vec![], None));
+    }
+
+    /// 既定の 20 件を超えると二ページ目がある。`x-next-page` でも、`Link` の `rel="next"` だけでも
+    /// 続きを読み、最後の reviewer まで届く（応答の URL は辿らない）。
+    #[tokio::test]
+    async fn reviewers_beyond_one_page_are_read_page_by_page() {
+        for (label, page1) in [
+            (
+                "x-next-page",
+                ok(items(20, |i| reviewer_json(i + 1))).insert_header("x-next-page", "2"),
+            ),
+            (
+                "link",
+                ok(items(20, |i| reviewer_json(i + 1))).insert_header("link", link(&[("next", 2)])),
+            ),
+        ] {
+            let server = MockServer::start().await;
+            mock_pages_of_reviewers(
+                &server,
+                vec![
+                    page1,
+                    ok(items(3, |i| reviewer_json(i + 21))).insert_header("x-next-page", ""),
+                ],
+            )
+            .await;
+            let c = client(server.uri());
+            let (mut page, mut seen, mut nexts) = (1, vec![], vec![]);
+            // 続きを取り違えて回り続ける時に止める歯止め（ページは 2 つ）
+            for _ in 0..5 {
+                let p = c
+                    .list_merge_request_reviewers(&ProjectRef::Id(15), 3, page, 20)
+                    .await
+                    .unwrap();
+                seen.extend(p.items.into_iter().map(|r| r.user.id));
+                nexts.push(p.next_page);
+                match p.next_page {
+                    Some(next) => page = next,
+                    None => break,
+                }
+            }
+            assert_eq!(seen, (1..=23).collect::<Vec<i64>>(), "{label}");
+            assert_eq!(nexts, vec![Some(2), None], "{label}");
+            let hosts: Vec<_> = server
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .map(|r| r.url.host_str().unwrap().to_string())
+                .collect();
+            assert!(
+                hosts.iter().all(|h| !h.contains("elsewhere")),
+                "{label}: {hosts:?}"
+            );
+        }
+    }
+
+    async fn mock_pages_of_reviewers(server: &MockServer, pages: Vec<ResponseTemplate>) {
+        for (i, page) in pages.into_iter().enumerate() {
+            mock("GET", "/api/v4/projects/15/merge_requests/3/reviewers")
+                .and(query_param("page", (i + 1).to_string()))
+                .and(query_param("per_page", "20"))
+                .respond_with(page)
+                .expect(1)
+                .mount(server)
+                .await;
+        }
+    }
+
+    #[tokio::test]
+    async fn bulk_publish_sends_the_reviewer_state_and_nothing_else() {
+        let server = MockServer::start().await;
+        mock(
+            "POST",
+            "/api/v4/projects/group%2Fsub%2Fapp/merge_requests/3/draft_notes/bulk_publish",
+        )
+        .and(body_json(json!({"reviewer_state": "requested_changes"})))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+        mock(
+            "POST",
+            "/api/v4/projects/group%2Fsub%2Fapp/merge_requests/3/draft_notes/bulk_publish",
+        )
+        .and(body_json(json!({"reviewer_state": "reviewed"})))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+        mock(
+            "POST",
+            "/api/v4/projects/group%2Fsub%2Fapp/merge_requests/3/draft_notes/bulk_publish",
+        )
+        .and(body_json(json!({})))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+        let c = client(server.uri());
+        let p = nested();
+        c.bulk_publish_draft_notes(&p, 3, Some(ReviewerState::RequestedChanges))
+            .await
+            .unwrap();
+        c.bulk_publish_draft_notes(&p, 3, Some(ReviewerState::Reviewed))
+            .await
+            .unwrap();
+        c.bulk_publish_draft_notes(&p, 3, None).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn bulk_publish_errors_keep_their_status() {
+        let server = MockServer::start().await;
+        for (iid, status) in [(1, 401), (2, 403), (3, 404), (4, 429), (5, 500)] {
+            mock(
+                "POST",
+                &format!("/api/v4/projects/15/merge_requests/{iid}/draft_notes/bulk_publish"),
+            )
+            .respond_with(ResponseTemplate::new(status).set_body_string("{}"))
+            .mount(&server)
+            .await;
+        }
+        let c = client(server.uri());
+        for (iid, status) in [(1, 401), (2, 403), (3, 404), (4, 429), (5, 500)] {
+            let err = c
+                .bulk_publish_draft_notes(&ProjectRef::Id(15), iid, Some(ReviewerState::Reviewed))
+                .await
+                .unwrap_err();
+            assert_eq!(err.status(), Some(status));
+        }
     }
 
     async fn mount_pages(server: &MockServer, p: &str, pages: Vec<ResponseTemplate>) {
