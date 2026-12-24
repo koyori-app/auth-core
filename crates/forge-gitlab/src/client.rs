@@ -646,6 +646,7 @@ mod tests {
     fn mr_json() -> Value {
         json!({
             "id": 99, "iid": 3, "project_id": 15, "title": "t", "description": null,
+            "source_project_id": 16, "target_project_id": 15,
             "state": "opened", "draft": true, "sha": "abc",
             "source_branch": "feat/a", "target_branch": "main",
             "web_url": "https://gitlab.example.com/group/sub/app/-/merge_requests/3",
@@ -911,6 +912,7 @@ mod tests {
         assert_eq!((mr.iid, mr.id, mr.draft), (3, 99, true));
         assert_eq!(mr.sha.as_deref(), Some("abc"));
         assert_eq!(mr.description, None);
+        assert_eq!((mr.source_project_id, mr.target_project_id), (Some(16), 15));
         let notes = c.list_merge_request_notes(&p, 3, 2, 50).await.unwrap();
         assert_eq!(
             notes.items.iter().map(|n| n.system).collect::<Vec<_>>(),
@@ -935,6 +937,22 @@ mod tests {
             ..Default::default()
         };
         c.edit_issue(&p, 4, &edit).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn merge_request_of_a_deleted_fork_has_no_source_project() {
+        let server = MockServer::start().await;
+        let mut body = mr_json();
+        body["source_project_id"] = Value::Null;
+        mock("GET", "/api/v4/projects/15/merge_requests/3")
+            .respond_with(ok(body))
+            .mount(&server)
+            .await;
+        let mr = client(server.uri())
+            .merge_request(&ProjectRef::Id(15), 3)
+            .await
+            .unwrap();
+        assert_eq!((mr.source_project_id, mr.target_project_id), (None, 15));
     }
 
     #[tokio::test]
