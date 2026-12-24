@@ -9,7 +9,9 @@
 mod installation;
 mod jwt;
 
-pub use installation::{GithubApp, InstallationAccessToken, InstallationInfo, InstallationSource};
+pub use installation::{
+    GithubApp, InstallationAccessToken, InstallationInfo, InstallationSource, StatusError,
+};
 
 /// GitHub App の資格情報。App JWT の発行に必要なのはこの 2 つだけ。
 #[derive(Clone)]
