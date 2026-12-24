@@ -228,6 +228,23 @@ impl ForgejoClient {
         self.get(&repo_path(repo), &[]).await
     }
 
+    /// `GET /repos/{owner}/{repo}/collaborators/{collaborator}/permission`
+    ///
+    /// 認証した利用者がサイトの管理者・リポジトリの admin・本人のどれでもなければ `403`、
+    /// 利用者が居なければ `404` を [`ForgejoError::Status`] で返す。
+    pub async fn collaborator_permission(
+        &self,
+        repo: &Repository,
+        username: &str,
+    ) -> Result<CollaboratorPermission, ForgejoError> {
+        let path = format!(
+            "{}/collaborators/{}/permission",
+            repo_path(repo),
+            seg(username)
+        );
+        self.get(&path, &[]).await
+    }
+
     /// `GET /user/repos`
     pub async fn list_user_repositories(
         &self,
@@ -1088,6 +1105,58 @@ mod tests {
             "{err:?}"
         );
         assert_eq!(c.issue(&repo(), 8).await.unwrap().number, 8);
+    }
+
+    #[tokio::test]
+    async fn collaborator_permission_reads_the_value_and_keeps_error_statuses() {
+        let server = MockServer::start().await;
+        let c = client(server.uri());
+        for value in ["none", "read", "write", "admin", "owner"] {
+            mock(
+                "GET",
+                &format!("/api/v1/repos/o/r/collaborators/{value}/permission"),
+            )
+            .respond_with(ok(
+                json!({"permission": value, "role_name": value, "user": user()}),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+            let got = c.collaborator_permission(&repo(), value).await.unwrap();
+            assert_eq!(got.permission, value);
+        }
+        for code in [403, 404, 500] {
+            mock(
+                "GET",
+                &format!("/api/v1/repos/o/r/collaborators/u{code}/permission"),
+            )
+            .respond_with(ResponseTemplate::new(code).set_body_string("{}"))
+            .expect(1)
+            .mount(&server)
+            .await;
+            let err = c
+                .collaborator_permission(&repo(), &format!("u{code}"))
+                .await
+                .unwrap_err();
+            assert_eq!(err.status(), Some(code), "{err:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn collaborator_name_stays_one_path_segment() {
+        let server = MockServer::start().await;
+        mock(
+            "GET",
+            "/api/v1/repos/o/r/collaborators/a%2Fb%3Fc/permission",
+        )
+        .respond_with(ok(json!({"permission": "read"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+        let c = client(server.uri());
+        c.collaborator_permission(&repo(), "a/b?c").await.unwrap();
+        let err = c.collaborator_permission(&repo(), "..").await.unwrap_err();
+        assert!(matches!(err, ForgejoError::InvalidPath), "{err:?}");
     }
 
     #[tokio::test]

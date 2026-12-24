@@ -167,6 +167,12 @@ pub struct MergeRequest {
     /// プロジェクトの中の番号（画面の `!123`）。API の口はこちらを取る。
     pub iid: i64,
     pub project_id: i64,
+    /// source ブランチのあるプロジェクト。フォークが削除されていると `None`。
+    #[serde(default)]
+    pub source_project_id: Option<i64>,
+    /// 応答に欄が無ければ `None`。source も `None` のとき、同じプロジェクトとみなさないこと。
+    #[serde(default)]
+    pub target_project_id: Option<i64>,
     pub title: String,
     #[serde(default)]
     pub description: Option<String>,

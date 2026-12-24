@@ -38,6 +38,13 @@ pub struct Permissions {
     pub pull: bool,
 }
 
+/// 利用者がリポジトリに持つ権限。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CollaboratorPermission {
+    /// `none` / `read` / `write` / `admin` / `owner`
+    pub permission: String,
+}
+
 /// Webhook のイベント名。[`NewHook::events`] にはこの定数だけを渡す。
 #[derive(Debug, Clone, Copy)]
 pub struct HookEvent;
