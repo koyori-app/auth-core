@@ -494,10 +494,7 @@ fn check_installation_binding(
 /// API の呼び出しが返す [`anyhow::Error`] から `downcast_ref` で取り出し、
 /// 状態コードとヘッダー（`Retry-After` など）で失敗を分類するのに使う。
 #[derive(Debug, thiserror::Error)]
-#[error("{context} failed: {status} {}", match .body {
-    Ok(body) => body.clone(),
-    Err(e) => format!("(response body could not be read: {e})"),
-})]
+#[error("{context} failed: {status} {}", .body.as_deref().unwrap_or_default())]
 pub struct StatusError {
     pub context: String,
     pub status: reqwest::StatusCode,
@@ -581,11 +578,10 @@ mod tests {
         assert_eq!(cut.status, reqwest::StatusCode::FORBIDDEN);
         assert_eq!(cut.headers["retry-after"], "60");
         assert!(cut.body.is_err());
-        assert!(
-            cut.to_string().starts_with(
-                "github installation token failed: 403 Forbidden (response body could not be read: "
-            ),
-            "{cut}"
+        // 読めなかったことは `body` だけに残し、文は本文が空のときと同じにする。
+        assert_eq!(
+            cut.to_string(),
+            "github installation token failed: 403 Forbidden "
         );
 
         // 対照: 本当に空の本文は、読めたものとして残る。
