@@ -912,7 +912,10 @@ mod tests {
         assert_eq!((mr.iid, mr.id, mr.draft), (3, 99, true));
         assert_eq!(mr.sha.as_deref(), Some("abc"));
         assert_eq!(mr.description, None);
-        assert_eq!((mr.source_project_id, mr.target_project_id), (Some(16), 15));
+        assert_eq!(
+            (mr.source_project_id, mr.target_project_id),
+            (Some(16), Some(15))
+        );
         let notes = c.list_merge_request_notes(&p, 3, 2, 50).await.unwrap();
         assert_eq!(
             notes.items.iter().map(|n| n.system).collect::<Vec<_>>(),
@@ -952,7 +955,20 @@ mod tests {
             .merge_request(&ProjectRef::Id(15), 3)
             .await
             .unwrap();
-        assert_eq!((mr.source_project_id, mr.target_project_id), (None, 15));
+        assert_eq!(
+            (mr.source_project_id, mr.target_project_id),
+            (None, Some(15))
+        );
+    }
+
+    #[test]
+    fn merge_request_without_project_ids_still_decodes() {
+        let mut body = mr_json();
+        let fields = body.as_object_mut().unwrap();
+        fields.remove("source_project_id").unwrap();
+        fields.remove("target_project_id").unwrap();
+        let mr: MergeRequest = serde_json::from_value(body).unwrap();
+        assert_eq!((mr.source_project_id, mr.target_project_id), (None, None));
     }
 
     #[tokio::test]
