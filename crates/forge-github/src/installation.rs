@@ -489,14 +489,33 @@ fn check_installation_binding(
     }
 }
 
+/// GitHub が返した、成功でない（2xx 以外の）応答。
+///
+/// API の呼び出しが返す [`anyhow::Error`] から `downcast_ref` で取り出し、
+/// 状態コードとヘッダー（`Retry-After` など）で失敗を分類するのに使う。
+#[derive(Debug, thiserror::Error)]
+#[error("{context} failed: {status} {}", .body.as_deref().unwrap_or_default())]
+pub struct StatusError {
+    pub context: String,
+    pub status: reqwest::StatusCode,
+    pub headers: reqwest::header::HeaderMap,
+    /// 応答の本文。受信が途中で切れたら `Err`。GitHub はレート制限の 403 を本文だけで
+    /// 知らせることがあるので、読めなかったことを空の本文と区別する。
+    pub body: Result<String, reqwest::Error>,
+}
+
 async fn parse_ok<T: serde::de::DeserializeOwned>(
     response: reqwest::Response,
     context: &str,
 ) -> Result<T, anyhow::Error> {
     if !response.status().is_success() {
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-        return Err(anyhow!("{context} failed: {status} {body}"));
+        return Err(StatusError {
+            context: context.to_owned(),
+            status: response.status(),
+            headers: response.headers().clone(),
+            body: response.text().await,
+        }
+        .into());
     }
     response
         .json()
@@ -506,9 +525,70 @@ async fn parse_ok<T: serde::de::DeserializeOwned>(
 
 #[cfg(test)]
 mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
     use super::*;
 
     const MAX_AGE_SECS: i64 = 600;
+
+    /// 渡した応答を 1 回だけそのまま返すサーバーを立て、トークンの取得を失敗させる。
+    async fn token_error(response: &'static str) -> anyhow::Error {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf).await;
+            sock.write_all(response.as_bytes()).await.unwrap();
+        });
+        GithubApp::new(
+            Client::new(),
+            GithubAppCredentials::new("1", include_str!("../testdata/private_rsa_key.pem")),
+        )
+        .with_api_base(format!("http://{addr}"))
+        .installation_access_token(1)
+        .await
+        .unwrap_err()
+    }
+
+    #[tokio::test]
+    async fn token_failure_carries_status_and_headers() {
+        let err = token_error(
+            "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 600\r\nContent-Length: 9\r\n\r\nslow down",
+        )
+        .await;
+        // 文を読む呼び手とログのために、文の形を固定する。
+        assert_eq!(
+            err.to_string(),
+            "github installation token failed: 429 Too Many Requests slow down"
+        );
+        let err = err.downcast_ref::<StatusError>().expect("StatusError");
+        assert_eq!(err.status, reqwest::StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(err.headers["retry-after"], "600");
+        assert_eq!(err.body.as_deref().unwrap(), "slow down");
+    }
+
+    #[tokio::test]
+    async fn unreadable_body_is_not_an_empty_body() {
+        let cut = token_error(
+            "HTTP/1.1 403 Forbidden\r\nRetry-After: 60\r\nContent-Length: 100\r\n\r\npartial",
+        )
+        .await;
+        let cut = cut.downcast_ref::<StatusError>().expect("StatusError");
+        assert_eq!(cut.status, reqwest::StatusCode::FORBIDDEN);
+        assert_eq!(cut.headers["retry-after"], "60");
+        assert!(cut.body.is_err());
+        // 読めなかったことは `body` だけに残し、文は本文が空のときと同じにする。
+        assert_eq!(
+            cut.to_string(),
+            "github installation token failed: 403 Forbidden "
+        );
+
+        // 対照: 本当に空の本文は、読めたものとして残る。
+        let empty = token_error("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n").await;
+        let empty = empty.downcast_ref::<StatusError>().expect("StatusError");
+        assert_eq!(empty.body.as_deref().unwrap(), "");
+    }
 
     #[test]
     fn stops_when_page_is_not_full() {

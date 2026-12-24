@@ -486,6 +486,8 @@ dependencies = [
  "jsonwebtoken",
  "reqwest",
  "serde",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]
